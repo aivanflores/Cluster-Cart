@@ -353,11 +353,12 @@ def segment_overview(data, recommendations):
         Monetary=("Monetary", "mean"),
     ).sort_values("Monetary", ascending=False)
     total = profile["Customers"].sum()
+    segment_rules = load_segment_rules()
     st.html(segment_css(profile.index))
 
     st.subheader("Segment profiles")
     st.caption("The groups K-Means found, from highest to lowest average spend. Each card shows who is in "
-               "the group, how they behave, and the campaign we recommend for them.")
+               "the group, how they behave, product pairings, and campaign ideas.")
 
     for segment, row in profile.iterrows():
         icon, color = seg_style(segment)
@@ -373,19 +374,6 @@ def segment_overview(data, recommendations):
                     f"{int(row['Customers']):,}</div>"
                     f"</div></div>"
                 )
-                action_col, view_col = st.columns(2, gap="small")
-                with action_col:
-                    with st.expander("Recommended campaign"):
-                        st.write(reco)
-                with view_col:
-                    st.button(
-                        "View customers",
-                        icon=":material/groups:",
-                        width="stretch",
-                        key=f"view_segment_{seg_slug(segment)}",
-                        on_click=open_segment_customers,
-                        args=(str(segment),),
-                    )
             with c2:
                 st.html(
                     "<div class='stat-row'>"
@@ -393,6 +381,54 @@ def segment_overview(data, recommendations):
                     f"<div class='stat'><div class='stat-label'>Frequency</div><div class='stat-value'>{row['Frequency']:.1f} orders</div></div>"
                     f"<div class='stat'><div class='stat-label'>Monetary</div><div class='stat-value'>£{row['Monetary']:,.0f}</div></div>"
                     "</div>"
+                )
+            segment_rule = segment_rules[segment_rules["segment"] == segment]
+            segment_rule = segment_rule.sort_values("rank_in_segment").head(1)
+            campaign_col, pairing_col, customers_col = st.columns(3, gap="small")
+            with campaign_col:
+                with st.expander("Recommended campaigns"):
+                    if segment_rule.empty or not str(segment_rule.iloc[0]["antecedents"]).strip() \
+                            or not str(segment_rule.iloc[0]["consequents"]).strip():
+                        st.info("No reliable product pairing was found for this segment. Consider a general "
+                                "seasonal promotion and choose products based on stock and business priorities.")
+                    else:
+                        antecedents = str(segment_rule.iloc[0]["antecedents"])
+                        consequents = str(segment_rule.iloc[0]["consequents"])
+                        st.markdown("**Campaign idea**")
+                        st.write(f"Promote {consequents} as add-ons to customers buying {antecedents}.")
+                        st.markdown("**Offer options**")
+                        st.write(f"Try a bundle offer for {antecedents} and {consequents}, or an owner-set "
+                                 f"discount on {consequents} when bought with {antecedents}.")
+                        st.caption("The system does not calculate a discount rate. Check product margins and "
+                                   "stock before setting the offer.")
+            with pairing_col:
+                with st.expander("Product Pairing"):
+                    if segment_rule.empty or not str(segment_rule.iloc[0]["antecedents"]).strip() \
+                            or not str(segment_rule.iloc[0]["consequents"]).strip():
+                        st.info(reco)
+                    else:
+                        rule = segment_rule.iloc[0]
+                        st.markdown("**Bought first**")
+                        st.write(str(rule["antecedents"]))
+                        st.markdown("**Also bought**")
+                        st.write(str(rule["consequents"]))
+                        st.caption(
+                            f"Confidence: {float(rule['confidence']):.0%} · "
+                            f"Lift: {float(rule['lift']):.2f}× · "
+                            f"Support: {float(rule['support']):.1%}"
+                        )
+                        st.caption(
+                            "Confidence shows how often the second group appears with the first; "
+                            "lift compares that pairing with chance; support is its share of analyzed orders."
+                        )
+            with customers_col:
+                st.button(
+                    "View customers",
+                    icon=":material/groups:",
+                    width="stretch",
+                    key=f"view_segment_{seg_slug(segment)}",
+                    on_click=open_segment_customers,
+                    args=(str(segment),),
                 )
 
     st.divider()
@@ -803,8 +839,8 @@ st.html(
     "<div class='cc-kicker'>Customer Segmentation and Targeted Marketing Recommendation System</div>"
 )
 
-tab_dashboard, tab_new, tab_table = st.tabs(
-    ["Dashboard", "New Customers", "Customer Table"], key="main_tabs", on_change="rerun",
+tab_dashboard, tab_table, tab_new = st.tabs(
+    ["Dashboard", "Customer Table", "New Customer"], key="main_tabs", on_change="rerun",
 )
 
 # ----- Tab 1: overview of the existing customers -----
@@ -816,13 +852,7 @@ with tab_dashboard:
     st.divider()
     classifier_comparison()
 
-# ----- Tab 2: new customers (one at a time, or upload a file that updates the dashboard) -----
-with tab_new:
-    assign_one_customer(customers, recommendations)
-    st.divider()
-    upload_section(customers)
-
-# ----- Tab 3: browse the existing customers -----
+# ----- Tab 2: browse the existing customers -----
 with tab_table:
     filtered = customer_table(customers, key="table")
     if len(filtered) == 1:
@@ -830,6 +860,12 @@ with tab_table:
         customer_details(filtered.iloc[0])
     else:
         st.caption("Tip: type a full Customer ID in the search box to see that customer's details here.")
+
+# ----- Tab 3: new customers (one at a time, or upload a file that updates the dashboard) -----
+with tab_new:
+    assign_one_customer(customers, recommendations)
+    st.divider()
+    upload_section(customers)
 
 # ----- Footer (outside the tabs, so it shows on every tab) -----
 st.html(
